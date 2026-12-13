@@ -41,6 +41,8 @@ await page.route('http://vez.test/**', async route => {
   if (url.pathname === '/vezerlo/demo-audit.json') return route.fulfill({ contentType: 'application/json', body: audit });
   if (url.pathname === '/vezerlo/kategoriak.html') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: readFileSync(new URL('vezerlo/kategoriak.html', root), 'utf8') });
   if (url.pathname === '/vezerlo/kutatas.json') return route.fulfill({ contentType: 'application/json', body: readFileSync(new URL('vezerlo/kutatas.json', root), 'utf8') });
+  if (url.pathname === '/vezerlo/tokenek.html') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: readFileSync(new URL('vezerlo/tokenek.html', root), 'utf8') });
+  if (url.pathname === '/vezerlo/tokenmeres.json') return route.fulfill({ contentType: 'application/json', body: readFileSync(new URL('vezerlo/tokenmeres.json', root), 'utf8') });
   if (url.pathname === '/vezerlo/kiadas.json') return route.fulfill({ contentType: 'application/json', body: releases });
   if (url.pathname === '/api/vezerlo/adat' && route.request().method() === 'GET') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
   if (url.pathname === '/api/vezerlo/adat' && route.request().method() === 'PATCH') {
@@ -216,19 +218,41 @@ console.log('✓ éjszakai mód: kapcsoló, megmaradás, visszaváltás');
 await page.setViewportSize({ width: 1280, height: 900 });
 if (!(await page.locator('.metric.made').innerText()).includes('Elkészített demó')) throw new Error('hiányzik az „Elkészített demó” számláló');
 await page.locator('#blur').check();
-{ const f = await page.evaluate(() => getComputedStyle(document.querySelector('.kc-name, .name')).filter);
-  if (!f.includes('blur')) throw new Error('bemutató módban a boltnév nincs elhomályosítva: ' + f); }
+{ // A cégnév minden szavának csak az első betűje látszik, a maradék homályos (Dani, 2026-12-13).
+  const r = await page.evaluate(() => { const el = document.querySelector('.kc-name'); const bl = [...el.querySelectorAll('.bl')];
+    const clear = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('');
+    return { filter: getComputedStyle(el).filter, bl: bl.length, blf: bl[0] ? getComputedStyle(bl[0]).filter : '', clear }; });
+  if (r.filter.includes('blur')) throw new Error('bemutató módban az egész név homályos, a kezdőbetűnek látszania kell');
+  if (!r.bl || !r.blf.includes('blur')) throw new Error('bemutató módban a név maradéka nincs elhomályosítva');
+  if (!/^\S(\s+\S)*$/u.test(r.clear.trim())) throw new Error('bemutató módban a kezdőbetűkön kívül más is olvasható: ' + r.clear); }
 await page.screenshot({ path: new URL('../screenshots/vezerlo-bemutato.png', import.meta.url).pathname });
 await page.locator('.kanban-card').first().click();
 { const f = await page.evaluate(() => ['email','teendo'].map(k => getComputedStyle(document.querySelector(`#drawer .ed[data-field=${k}]`)).filter));
   if (!f[0].includes('blur')) throw new Error('panelben az e-mail nincs elhomályosítva');
   const tv = await page.locator('#drawer .ed[data-field=teendo]').inputValue();
   if (/fonalam/i.test(tv) !== f[1].includes('blur')) throw new Error('teendő-blur nem a cégnévtől függ: ' + tv + ' | ' + f[1]);
-  if ((await page.evaluate(() => getComputedStyle(document.querySelector('#drawer .dl dd')).filter)).includes('blur')) throw new Error('nem érzékeny mező is elhomályosodott'); }
+  if ((await page.evaluate(() => getComputedStyle(document.querySelector('#drawer .dl dd')).filter)).includes('blur')) throw new Error('nem érzékeny mező is elhomályosodott');
+  const t = await page.evaluate(() => { const el = document.getElementById('drawer-title'); return { f: getComputedStyle(el).filter, bl: el.querySelectorAll('.bl').length }; });
+  if (t.f.includes('blur') || !t.bl) throw new Error('a panel címében nem kezdőbetűs a takarás'); }
 await page.screenshot({ path: new URL('../screenshots/vezerlo-bemutato-panel.png', import.meta.url).pathname });
 await page.keyboard.press('Escape');
 await page.goto('http://vez.test/vezerlo/kategoriak.html', { waitUntil: 'networkidle' });
-if (!(await page.evaluate(() => getComputedStyle(document.querySelector('.n')).filter)).includes('blur')) throw new Error('kategóriaoldalon nincs blur');
+if (!(await page.evaluate(() => { const b = document.querySelector('.n .bl'); return b ? getComputedStyle(b).filter : ''; })).includes('blur')) throw new Error('kategóriaoldalon nincs kezdőbetűs takarás');
+if (!await page.locator('.cat').getByRole('link', { name: 'megnyitás' }).first().isVisible()) throw new Error('bemutató módban a kategóriaoldalon nem látszik a megnyitás link');
+// Tokenmérés: bemutató módban kezdőbetűs nevek, a munka és a megjegyzés homályos, az összesítő olvasható.
+await page.goto('http://vez.test/vezerlo/tokenek.html', { waitUntil: 'networkidle' });
+if (!await page.locator('#blur').isChecked()) throw new Error('tokenoldalon a bemutató mód nem öröklődik');
+{ const r = await page.evaluate(() => ({ nev: document.querySelectorAll('tbody td b .bl').length, priv: [...document.querySelectorAll('td.priv')].every(td => getComputedStyle(td).filter.includes('blur')), privDb: document.querySelectorAll('td.priv').length, metric: getComputedStyle(document.querySelector('.metric')).filter }));
+  if (!r.nev) throw new Error('tokenoldalon a kalendáriumnevek nincsenek takarva');
+  if (!r.privDb || !r.priv) throw new Error('tokenoldalon a munka/megjegyzés nincs elhomályosítva');
+  if (r.metric.includes('blur')) throw new Error('tokenoldalon az összesítő is homályos'); }
+if (!(await page.locator('tbody td b').filter({ hasText: /^Általános/ }).count())) throw new Error('az „Általános” sor is takarva lett');
+await page.screenshot({ path: new URL('../screenshots/vezerlo-tokenek-bemutato.png', import.meta.url).pathname });
+await page.locator('#blur').uncheck();
+if (await page.locator('tbody td b .bl').count()) throw new Error('tokenoldalon a bemutató mód nem kapcsol ki');
+await page.locator('#blur').check();
+if (errors.length) throw new Error('oldalhiba: ' + errors.join('; '));
+console.log('✓ tokenoldal: bemutató mód (kezdőbetűk + homályos munka/megjegyzés)');
 await page.goto('http://vez.test/vezerlo/', { waitUntil: 'networkidle' });
 if (!await page.locator('#blur').isChecked()) throw new Error('bemutató mód nem marad meg');
 await page.locator('#blur').uncheck();
